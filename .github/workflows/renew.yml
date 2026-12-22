@@ -21,7 +21,7 @@ jobs:
       - name: 🐍 设置 Python
         uses: actions/setup-python@v4
         with:
-          python-version: "3.10"
+          python-version: "3.12"
 
       - name: 🛡️ 启动 GOST 代理转发
         id: gost
@@ -183,98 +183,28 @@ jobs:
             exit 1
           fi
 
-      - name: 🔄 GOST 成功后重置重试次数
-        env:
-          CRON_JOB: ${{ secrets.CRON_JOB }}
-        run: |
-          python3 -c '
-          import json
-          import os
-          import urllib.request
-
-          cron = os.environ.get("CRON_JOB", "").strip()
-
-          if not cron or "," not in cron:
-              print("⚠️ CRON_JOB 未配置或格式不正确，跳过 retry 重置")
-              raise SystemExit(0)
-
-          api_key, job_id = [item.strip() for item in cron.split(",", 1)]
-          url = f"https://api.cron-job.org/jobs/{job_id}"
-
-          get_request = urllib.request.Request(
-              url,
-              headers={
-                  "Authorization": f"Bearer {api_key}",
-                  "Accept": "application/json",
-              },
-              method="GET",
-          )
-
-          with urllib.request.urlopen(get_request, timeout=15) as response:
-              result = json.load(response)
-
-          job = result.get("job") or result.get("jobDetails")
-
-          if job is None:
-              raise RuntimeError(
-                  "Cron API 返回异常："
-                  + json.dumps(result, ensure_ascii=False)
-              )
-
-          if job.get("comment") == "retry=0":
-              print("✅ retry 已经是 0，无需重置")
-              raise SystemExit(0)
-
-          job["comment"] = "retry=0"
-
-          payload = json.dumps(
-              {"job": job},
-              ensure_ascii=False,
-          ).encode("utf-8")
-
-          patch_request = urllib.request.Request(
-              url,
-              data=payload,
-              headers={
-                  "Authorization": f"Bearer {api_key}",
-                  "Content-Type": "application/json",
-              },
-              method="PATCH",
-          )
-
-          with urllib.request.urlopen(patch_request, timeout=15):
-              pass
-
-          print("✅ retry 已清零")
-          '
-
       - name: 🛠️ 安装系统依赖
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            google-chrome-stable \
-            xvfb \
-            x11-utils \
-            xdotool \
-            scrot
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb x11-utils fonts-noto-cjk
 
-      - name: 🌐 安装 Chrome for Testing 158
-        run: |
-          CHROME_VERSION="158.0.8127.88"
-          curl -fL --retry 3 --connect-timeout 15 \
-            "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/linux64/chrome-linux64.zip" \
-            -o chrome-linux64.zip
-          unzip -q chrome-linux64.zip
-          chmod +x "$GITHUB_WORKSPACE/chrome-linux64/chrome"
-          echo "CHROME_BIN=$GITHUB_WORKSPACE/chrome-linux64/chrome" >> "$GITHUB_ENV"
-          "$GITHUB_WORKSPACE/chrome-linux64/chrome" --version
-
-      - name: 🐍 安装 Python 依赖（Playwright）
+      - name: 🦊 安装 Camoufox
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python -m pip install --upgrade pip
-          python -m pip install playwright
-          python -c "from playwright.sync_api import sync_playwright; print('Playwright import OK')"
-          "$CHROME_BIN" --version
+          python -m pip install 'camoufox[geoip]==0.5.4' 'playwright==1.60.0'
+          sudo $(which playwright) install-deps firefox
+          for attempt in 1 2 3; do
+            python -m camoufox fetch official/152.0.4-beta.28 || true
+            if python -c "from camoufox.pkgman import installed_verstr, launch_path; print(installed_verstr(), launch_path())"; then
+              break
+            fi
+            echo "⚠️ Camoufox 下载失败，第 ${attempt}/3 次"
+            sleep 10
+          done
+          python -c "from camoufox.sync_api import Camoufox; from browserforge.fingerprints import Screen; print('Camoufox import OK')"
+          python -c "from camoufox.pkgman import installed_verstr, launch_path; print('Camoufox:', installed_verstr(), launch_path())"
 
       - name: 🚀 运行脚本
         env:
